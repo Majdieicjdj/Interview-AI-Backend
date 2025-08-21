@@ -45,7 +45,7 @@ exports.togglePinQuestion = async (req, res)=>{
             return res.status(404).json({message: "Question not found"});
         }
 
-        question.isPined = !question.isPined;
+        question.isPinned = !question.isPinned;
         await question.save();
 
         res.status(200).json({success: true, question});
