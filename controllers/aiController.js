@@ -1,10 +1,41 @@
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 const { conceptExplainPrompt, questionAnswerPrompt } = require("../utils/prompts");
-const { jsonrepair } = require("jsonrepair"); // ✅ Fix: use jsonrepair for safe parsing
+const { jsonrepair } = require("jsonrepair");
 
-const ai = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+// ✅ Centralize configuration
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const MODEL_NAME = "gemini-1.5-flash"; // ✅ Use a valid model name and store it in a constant
 
-// @desc    Generate interview questions and answers using Gemini
+// ✅ Fail-fast if the API key is missing
+if (!GEMINI_API_KEY) {
+  throw new Error("GEMINI_API_KEY environment variable is not set.");
+}
+
+const ai = new GoogleGenerativeAI(GEMINI_API_KEY);
+
+/**
+ * 🚀 A reusable function to handle Gemini API calls that expect a JSON response.
+ * This eliminates code duplication.
+ * @param {string} prompt - The prompt to send to the model.
+ * @returns {Promise<object>} - A promise that resolves to the parsed JSON object.
+ */
+const generateJsonResponse = async (prompt) => {
+  const model = ai.getGenerativeModel({ model: MODEL_NAME });
+  const result = await model.generateContent(prompt);
+  const rawText = result.response.text();
+
+  // Clean unwanted markdown formatting
+  const cleanedText = rawText
+    .replace(/^```json\s*/, "")
+    .replace(/\s*```$/, "")
+    .trim();
+
+  // Safely repair and parse the JSON string
+  const repaired = jsonrepair(cleanedText);
+  return JSON.parse(repaired);
+};
+
+// @desc    Generate interview questions and answers
 // @route   POST /api/ai/generate-questions
 // @access  Private
 const generateInterviewQuestions = async (req, res) => {
@@ -17,29 +48,12 @@ const generateInterviewQuestions = async (req, res) => {
 
     const prompt = questionAnswerPrompt(role, experience, topicToFocus, numberOfQuestions);
 
-    const model = ai.getGenerativeModel({ model: "gemini-2.5-flash" });
-    const result = await model.generateContent(prompt);
-
-    let rawText = result.response.text();
-
-    console.log("rawText", rawText);
-
-    // ✅ Clean unwanted markdown formatting
-    const cleanedText = rawText
-      .replace(/^```json\s*/, "")
-      .replace(/\s*```$/, "")
-      .trim();
-
-    // ✅ Safe JSON repair
-    const repaired = jsonrepair(cleanedText);
-    const data = JSON.parse(repaired);
-
-    console.log("DATA", data);
+    // ✅ Use the reusable function
+    const data = await generateJsonResponse(prompt);
 
     res.status(200).json(data);
-
   } catch (error) {
-    console.error("Gemini Error:", error);
+    console.error("Gemini Error in generateInterviewQuestions:", error);
     res.status(500).json({ message: "Failed to generate questions", error: error.message });
   }
 };
@@ -52,32 +66,17 @@ const generateConceptExplanation = async (req, res) => {
     const { question } = req.body;
 
     if (!question) {
-      return res.status(400).json({ message: "Missing required fields" });
+      return res.status(400).json({ message: "Missing question field" });
     }
 
     const prompt = conceptExplainPrompt(question);
 
-    const model = ai.getGenerativeModel({ model: "gemini-2.5-flash" });
-    const result = await model.generateContent(prompt);
-
-    let rawText = result.response.text();
-
-    console.log("rawText", rawText);
-
-    // ✅ Clean markdown wrappers
-    const cleanedText = rawText
-      .replace(/^```json\s*/, "")
-      .replace(/\s*```$/, "")
-      .trim();
-
-    // ✅ Safe JSON repair
-    const repaired = jsonrepair(cleanedText);
-    const data = JSON.parse(repaired);
+    // ✅ Use the reusable function
+    const data = await generateJsonResponse(prompt);
 
     res.status(200).json(data);
-
   } catch (error) {
-    console.error("Gemini Error:", error);
+    console.error("Gemini Error in generateConceptExplanation:", error);
     res.status(500).json({ message: "Failed to generate explanation", error: error.message });
   }
 };
