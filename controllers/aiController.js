@@ -1,38 +1,89 @@
-const { GoogleGenerativeAI } = require("@google/generative-ai");
-const { conceptExplainPrompt, questionAnswerPrompt } = require("../utils/prompts");
+const {
+  GoogleGenerativeAI,
+  HarmCategory,
+  HarmBlockThreshold,
+} = require("@google/generative-ai");
+const {
+  conceptExplainPrompt,
+  questionAnswerPrompt,
+} = require("../utils/prompts");
 const { jsonrepair } = require("jsonrepair");
 
-// ✅ Centralize configuration
+// Centralize configuration
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-const MODEL_NAME = "gemini-1.5-flash"; // ✅ Use a valid model name and store it in a constant
+const MODEL_NAME = "gemini-1.5-flash";
 
-// ✅ Fail-fast if the API key is missing
+// Fail-fast if the API key is missing
 if (!GEMINI_API_KEY) {
   throw new Error("GEMINI_API_KEY environment variable is not set.");
 }
 
-const ai = new GoogleGenerativeAI(GEMINI_API_KEY);
+const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
 
 /**
- * 🚀 A reusable function to handle Gemini API calls that expect a JSON response.
- * This eliminates code duplication.
- * @param {string} prompt - The prompt to send to the model.
- * @returns {Promise<object>} - A promise that resolves to the parsed JSON object.
+ * 🚀 A more robust, reusable function to handle Gemini API calls.
+ * This version properly checks the API response structure.
  */
 const generateJsonResponse = async (prompt) => {
-  const model = ai.getGenerativeModel({ model: MODEL_NAME });
-  const result = await model.generateContent(prompt);
-  const rawText = result.response.text();
+  // --- UPDATED LOGIC ---
+  try {
+    const model = genAI.getGenerativeModel({
+      model: MODEL_NAME,
+      // Looser safety settings can sometimes prevent false-positive blocks.
+      // Adjust as needed for your use case.
+      safetySettings: [
+        {
+          category: HarmCategory.HARM_CATEGORY_HARASSMENT,
+          threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH,
+        },
+        {
+          category: HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+          threshold: HarmBlockThreshold.BLOCK_ONLY_HIGH,
+        },
+      ],
+    });
 
-  // Clean unwanted markdown formatting
-  const cleanedText = rawText
-    .replace(/^```json\s*/, "")
-    .replace(/\s*```$/, "")
-    .trim();
+    const result = await model.generateContent(prompt);
+    const response = result.response;
 
-  // Safely repair and parse the JSON string
-  const repaired = jsonrepair(cleanedText);
-  return JSON.parse(repaired);
+    // Log the raw response for debugging
+    console.log("Raw Gemini Response:", JSON.stringify(response, null, 2));
+
+    // Check if the response was blocked or has no content
+    if (
+      !response ||
+      !response.candidates ||
+      response.candidates.length === 0 ||
+      !response.candidates[0].content ||
+      !response.candidates[0].content.parts ||
+      response.candidates[0].content.parts.length === 0
+    ) {
+      // Check for block reason
+      const blockReason = response?.promptFeedback?.blockReason;
+      throw new Error(
+        `Invalid or empty response from Gemini API. Block Reason: ${
+          blockReason || "Unknown"
+        }`
+      );
+    }
+
+    const rawText = response.candidates[0].content.parts[0].text;
+
+    // Clean unwanted markdown formatting
+    const cleanedText = rawText
+      .replace(/^```json\s*/, "")
+      .replace(/\s*```$/, "")
+      .trim();
+
+    // Safely repair and parse the JSON string
+    const repaired = jsonrepair(cleanedText);
+    return JSON.parse(repaired);
+  } catch (error) {
+    console.error("Error inside generateJsonResponse:", error);
+    // Re-throw the error so the controller's catch block can handle it
+    throw error;
+  }
+  // --- END UPDATED LOGIC ---
 };
 
 // @desc    Generate interview questions and answers
@@ -46,15 +97,21 @@ const generateInterviewQuestions = async (req, res) => {
       return res.status(400).json({ message: "Missing required fields" });
     }
 
-    const prompt = questionAnswerPrompt(role, experience, topicToFocus, numberOfQuestions);
+    const prompt = questionAnswerPrompt(
+      role,
+      experience,
+      topicToFocus,
+      numberOfQuestions
+    );
 
-    // ✅ Use the reusable function
     const data = await generateJsonResponse(prompt);
 
     res.status(200).json(data);
   } catch (error) {
     console.error("Gemini Error in generateInterviewQuestions:", error);
-    res.status(500).json({ message: "Failed to generate questions", error: error.message });
+    res
+      .status(500)
+      .json({ message: "Failed to generate questions", error: error.message });
   }
 };
 
@@ -71,13 +128,14 @@ const generateConceptExplanation = async (req, res) => {
 
     const prompt = conceptExplainPrompt(question);
 
-    // ✅ Use the reusable function
     const data = await generateJsonResponse(prompt);
 
     res.status(200).json(data);
   } catch (error) {
     console.error("Gemini Error in generateConceptExplanation:", error);
-    res.status(500).json({ message: "Failed to generate explanation", error: error.message });
+    res
+      .status(500)
+      .json({ message: "Failed to generate explanation", error: error.message });
   }
 };
 
